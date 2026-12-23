@@ -13,7 +13,9 @@ from tests.ocr_support import bind_ocr
 
 class TestBattleDialogs(unittest.TestCase):
     CASES = (("survey.png", "battle_survey", "Battle-Survey-Close"),
-             ("inactivity.png", "inactivity_penalty", "Inactivity-Penalty-Close"))
+             ("inactivity.png", "inactivity_penalty", "Inactivity-Penalty-Close"),
+             ("inactivity-20261021.png", "inactivity_penalty", "Inactivity-Penalty-Close"),
+             ("inactivity-20261029.png", "inactivity_penalty", "Inactivity-Penalty-Close"))
 
     def setUp(self):
         self.executor = MagicMock()

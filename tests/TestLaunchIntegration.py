@@ -11,6 +11,7 @@ class TestLaunchIntegration(unittest.TestCase):
     def setUp(self):
         self.settings = {'Auto Launch Game and UU': True}
         self.controller = Mock()
+        self.original_do_start = self.controller.do_start
         self.original = self.controller.start_device
         self.og = SimpleNamespace(
             global_config=Mock(), config={}, app=SimpleNamespace(start_controller=self.controller))
@@ -43,6 +44,17 @@ class TestLaunchIntegration(unittest.TestCase):
         self.controller.start_device(initial_refresh_done=True)
         self.original.assert_called_once_with(initial_refresh_done=True)
         self.lifecycle.ensure_started.assert_not_called()
+
+    def test_battle_start_failure_is_counted_before_task_run(self):
+        battle = app_globals.AutoPveBattleTask(Mock(scene=None), None)
+        battle.config = dict(battle.default_config)
+        self.og.executor.onetime_tasks = [battle]
+        self.lifecycle.ensure_started.return_value = False
+        self.original_do_start.side_effect = lambda *_: self.controller.start_device()
+        with patch.object(app_globals, 'og', self.og), patch.object(app_globals, 'communicate', self.events):
+            self.assertTrue(self.controller.do_start(task=0))
+        self.assertEqual(1, battle.startup_failures)
+        self.lifecycle.restart_for_retry.assert_called_once()
 
     def test_failure_does_not_start_or_capture_game(self):
         self.lifecycle.ensure_started.return_value = False

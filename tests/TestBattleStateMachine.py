@@ -199,9 +199,11 @@ class TestBattleStateMachine(unittest.TestCase):
         self.assertEqual(2, sum("已完成" in c.args[0] for c in self.task.log_info.call_args_list))
 
     def test_run_does_not_count_failed_transition_or_start_second_battle(self):
+        self.task.config["Consecutive Failure Limit"] = 1
         self.task.config["Battle Count"] = 2
         with patch.object(self.task, "ensure_in_front", return_value=True), patch.object(self.task, "_return_to_main", return_value=True), patch.object(self.task, "_prepare_and_join_first_battle", return_value=True), patch.object(self.task, "_run_until_result", return_value=True) as battles, patch.object(self.task, "_transition_battle_end", return_value=False), patch.object(self.task, "_finish_successfully") as finish:
-            self.task.run()
+            with self.assertRaisesRegex(RuntimeError, "未能确认续战或返回港口"):
+                self.task.run()
         battles.assert_called_once_with(True)
         finish.assert_not_called()
         self.assertFalse(any("已完成" in c.args[0] for c in self.task.log_info.call_args_list))

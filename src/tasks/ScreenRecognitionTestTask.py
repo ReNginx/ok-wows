@@ -5,6 +5,7 @@ from qfluentwidgets import FluentIcon  # 导入任务列表中使用的内置图
 from src.config import config as app_config  # 导入应用正式模板配置以避免维护重复元素列表。
 from src.tasks.AutoPveBattleTask import AutoPveBattleTask  # 复用自动 PVE 任务当前使用的完整场景判断规则。
 from src.tasks.feature_ocr import OCR_TEXTS  # 诊断时区分文字识别分数与模板匹配分数。
+from src.tasks.economic_bonuses import BONUS_AMOUNTS
 
 
 class ScreenRecognitionTestTask(AutoPveBattleTask):  # 像诊断任务一样定义由用户启动并持续运行的只读测试任务。
@@ -20,6 +21,10 @@ class ScreenRecognitionTestTask(AutoPveBattleTask):  # 像诊断任务一样定�
         self.default_config.pop("Battle Mode", None)  # 只读测试无需选择实际进入的战斗模式。
         self.config_description.pop("Battle Mode", None)  # 移除模式选择的帮助说明。
         self.config_type.pop("Battle Mode", None)  # 移除继承的模式下拉框元数据。
+        for key in BONUS_AMOUNTS:
+            self.default_config.pop(key, None)
+            self.config_description.pop(key, None)
+            self.config_type.pop(key, None)
         self.default_config.pop("Close Game After Completion", None)  # 移除只属于自动战斗成功流程的关闭游戏开关。
         self.config_description.pop("Close Game After Completion", None)  # 移除测试任务不使用的关闭游戏说明。
         self.default_config.pop("Capture Battle Dataset", None)  # 只读识别任务不显示会切换地图的数据集采集开关。

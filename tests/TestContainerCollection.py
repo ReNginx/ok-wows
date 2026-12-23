@@ -60,7 +60,8 @@ class TestContainerCollection(unittest.TestCase):  # 覆盖领取耗尽、异常
         for port_ready in (False, True):  # 分别模拟回港失败和领取失败。
             with self.subTest(port_ready=port_ready):  # 标出失败阶段。
                 with patch.object(self.task, "_return_to_main", return_value=port_ready), patch.object(self.task, "_collect_containers", return_value=False) as collect, patch.object(self.task, "log_info") as log, patch.object(self.task, "log_error"):  # 隔离真实游戏操作。
-                    self.task._finish_successfully()  # 执行失败收尾。
+                    with self.assertRaises(RuntimeError):  # 必须进入框架异常出口，避免 Exit After Task 误判成功并关闭游戏。
+                        self.task._finish_successfully()  # 执行失败收尾。
                 self.assertEqual(int(port_ready), collect.call_count)  # 只有确认回港才能开始领取。
                 log.assert_not_called()  # 不错误报告成功。
                 self.executor.device_manager.stop_hwnd.assert_not_called()  # 不关闭游戏。
@@ -98,6 +99,23 @@ class TestContainerCollection(unittest.TestCase):  # 覆盖领取耗尽、异常
                 x, y = match.center()
                 self.assertTrue(0 < x < frame.shape[1] * .1)
                 self.assertTrue(frame.shape[0] * .39 < y < frame.shape[0] * .44)  # 点击必须落在左侧每日补给箱标题处。
+
+    def test_menu_matches_october_failure_screens(self):  # 活动菜单变长后仍应点击实际补给箱文字。
+        bind_ocr(self.executor)
+        for date in ("2026-10-26", "2026-10-28"):
+            paths = list(Path("logs/task_failures", date).glob("*.png"))
+            if not paths:
+                self.skipTest(f"Failure screenshot unavailable: {date}")
+            original = cv2.imread(str(paths[0]))
+            for scale in (1, .5):
+                with self.subTest(date=date, scale=scale):
+                    frame = original if scale == 1 else cv2.resize(original, None, fx=scale, fy=scale)
+                    self.executor.frame = make_bottom_right_black(frame)
+                    match = self.task.find_one("Container-Menu", threshold=self.task.threshold)
+                    self.assertIsNotNone(match)
+                    x, y = match.center()
+                    self.assertTrue(0 < x < frame.shape[1] * .08)
+                    self.assertTrue(frame.shape[0] * .38 < y < frame.shape[0] * .42)
 
     def test_restart_can_leave_container_screen(self):  # 领取结束停在集装箱页面时，下一次任务仍能回到主界面。
         for name in ("Pick-Container", "Confirm-Container"):  # 普通领取页和确认页都可以恢复。

@@ -32,7 +32,7 @@ class TestFeatureOCR(unittest.TestCase):
         template.assert_not_called()
 
     def test_unselected_features_keep_template_recognition(self):
-        names = ("Addon-Selector", "In-Battle-Compass", "Map-M-Button", "Map-B-Button", "Enemy-Base")
+        names = ("In-Battle-Compass", "Map-M-Button", "Map-B-Button", "Enemy-Base")
         with patch.object(self.task, "ocr") as ocr, patch.object(MyBaseTask, "find_one", return_value=None) as template:
             for name in names:
                 self.task.find_one(name)
@@ -87,7 +87,7 @@ class TestFeatureOCR(unittest.TestCase):
         self.executor.method.height = frame.shape[0]
 
     @unittest.skipUnless(Path("ok_templates/21x9/coco_annotations.json").is_file(), "Local reference screenshots unavailable")
-    def test_all_27_features_on_native_and_half_size_screens(self):
+    def test_all_28_features_on_native_and_half_size_screens(self):
         root = Path("ok_templates/21x9")
         data = json.loads((root / "coco_annotations.json").read_text(encoding="utf-8"))
         names = {c["id"]: c["name"] for c in data["categories"]}
@@ -113,7 +113,7 @@ class TestFeatureOCR(unittest.TestCase):
                         self.assertTrue(target.x <= cx <= target.x + target.width)
                         self.assertTrue(target.y <= cy <= target.y + target.height)
             tested.add(name)
-        self.assertEqual(27, len(tested))
+        self.assertEqual(28, len(tested))
 
     @unittest.skipUnless(Path("ok_templates/21x9/29.png").is_file(), "Local dialog screenshots unavailable")
     def test_same_word_buttons_reject_other_pages_at_both_sizes(self):

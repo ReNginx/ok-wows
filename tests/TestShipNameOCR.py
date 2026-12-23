@@ -73,10 +73,10 @@ class TestShipNameOCR(unittest.TestCase):
                 self.task.config.pop("Ship Name")
                 self.assertIsNotNone(self.task.find_one(name))
 
-    def test_ship_matching_does_not_accept_other_ship_with_same_substring(self):
-        for text in ("自由", "X 自由", "Ｘ 自由", "自由！"):
+    def test_ship_matching_requires_the_input_as_a_contiguous_substring(self):
+        for text in ("自由", "X 自由", "Ｘ 自由", "自由！", "自由之翼", "自由 B", "新自由", "自由85500"):
             self.assertTrue(matches_ship_name(text, "自由"), text)
-        for text in ("自由之翼", "自由 B", "新自由", "自由85500", "大和"):
+        for text in ("自", "由自", "自有理由", "大和"):
             self.assertFalse(matches_ship_name(text, "自由"), text)
         self.assertTrue(matches_ship_name("X G. KURFÜRST", "G. Kurfürst"))
 
@@ -104,7 +104,7 @@ class TestShipNameOCR(unittest.TestCase):
                 np.testing.assert_array_equal(frame[region.y:region.y + region.height, region.x:region.x + region.width], crop)
             self.assertTrue(all(call.kwargs["target_height"] == 0 for call in ocr.call_args_list))
 
-    def test_battle_nameplate_accepts_logged_tier_icon_noise_but_port_does_not(self):
+    def test_port_and_battle_accept_logged_tier_icon_noise(self):
         self.task.config["Ship Name"] = "瓦尔帕莱索"
         port = search_box("Join-Battle", self.executor.frame)
         nameplate = search_box("Libertad-Nameplate", self.executor.frame)
@@ -118,19 +118,18 @@ class TestShipNameOCR(unittest.TestCase):
                     patch.object(MyBaseTask, "find_one", return_value=None):
                 self.assertEqual("battle", self.task._detect_battle_view())
         with patch.object(self.task, "ocr", side_effect=self.fake_ocr("VIX瓦尔帕莱索", True)):
-            self.assertIsNone(self.task.find_one("Pick-First-Ship"))
+            self.assertIsNotNone(self.task.find_one("Pick-First-Ship"))
 
-    def test_battle_substring_matching_requires_nonempty_complete_ship_name(self):
+    def test_substring_matching_requires_the_entire_nonempty_input(self):
         for text in ("VIX瓦尔帕莱索", "Ｖ IX 瓦尔帕莱索", "IX瓦尔帕莱索", "瓦尔帕莱索",
                      "VIX瓦尔帕莱索B", "ABCIX瓦尔帕莱索", "瓦尔帕莱索85500/85500"):
-            self.assertTrue(matches_ship_name(text, "瓦尔帕莱索", allow_substring=True), text)
+            self.assertTrue(matches_ship_name(text, "瓦尔帕莱索"), text)
         for text in ("VIX瓦尔帕莱", "VIX大和", ""):
-            self.assertFalse(matches_ship_name(text, "瓦尔帕莱索", allow_substring=True), text)
+            self.assertFalse(matches_ship_name(text, "瓦尔帕莱索"), text)
         for wanted in ("", " ", "!?"):
-            self.assertFalse(matches_ship_name("VIX瓦尔帕莱索", wanted, allow_substring=True))
-        self.assertFalse(matches_ship_name("VIX瓦尔帕莱索", "瓦尔帕莱索"))
+            self.assertFalse(matches_ship_name("VIX瓦尔帕莱索", wanted))
 
-    def test_battle_nameplate_accepts_logged_health_suffix_but_port_does_not(self):
+    def test_port_and_battle_accept_logged_health_suffix(self):
         self.task.config["Ship Name"] = "阿达尔伯特亲王"
         for text in ("X阿达尔伯特亲王 63", "X 阿达尔伯特亲王63 900/63 900"):
             with self.subTest(text=text), \
@@ -139,7 +138,7 @@ class TestShipNameOCR(unittest.TestCase):
                     patch.object(MyBaseTask, "find_one", return_value=None):
                 self.assertEqual("battle", self.task._detect_battle_view())
             with patch.object(self.task, "ocr", side_effect=self.fake_ocr(text, True)):
-                self.assertIsNone(self.task.find_one("Pick-First-Ship"))
+                self.assertIsNotNone(self.task.find_one("Pick-First-Ship"))
 
     @unittest.skipUnless(Path("ok_templates/21x9/28.png").is_file(), "Native ship screenshots unavailable")
     def test_native_screens_port_and_battle_are_not_confused(self):
@@ -172,7 +171,7 @@ class TestShipNameOCR(unittest.TestCase):
             self.assertGreater(expanded.height, original.height)
             self.assertLess(expanded.width, width * .2)
 
-    def test_port_finds_far_right_and_deduplicates_overlapping_tiles(self):
+    def test_port_finds_far_right_and_accepts_overlapping_tiles(self):
         frame = self.executor.frame
         self.task.config["Ship Name"] = "瓦尔帕莱索"
         for left in (760, 4800):
@@ -191,14 +190,20 @@ class TestShipNameOCR(unittest.TestCase):
                 self.assertTrue(all(b.y == 1512 and b.height == 648 for b in tiles))
                 self.assertTrue(all(a.x + a.width > b.x for a, b in zip(tiles, tiles[1:])))
 
-    def test_distinct_same_name_cards_are_still_ambiguous(self):
+    def test_port_chooses_first_eligible_substring_even_before_higher_confidence_exact_match(self):
+        self.task.config["Ship Name"] = "帕莱"
+
         def recognize(*, box, **kwargs):
             if box.y == 0:
                 return [Box(2450, 30, 150, 30, .99, "加入战斗")]
-            return [Box(x, 1800, 90, 30, .99, "自由") for x in (300, 4100)
-                    if box.x <= x and x + 90 <= box.x + box.width]
+            if box.x == 0:
+                return [Box(100, 1800, 90, 30, .70, "帕莱"),
+                        Box(300, 1800, 90, 30, .98, "大和"),
+                        Box(550, 1800, 90, 30, .85, "瓦尔帕莱索"),
+                        Box(400, 1800, 90, 30, .99, "帕莱")]
+            return []
         with patch.object(self.task, "ocr", side_effect=recognize):
-            self.assertIsNone(self.task.find_one("Pick-First-Ship"))
+            self.assertEqual(550, self.task.find_one("Pick-First-Ship").x)
 
     @unittest.skipUnless(Path("logs/task_failures/2026-09-13/18-00-31-844564_Auto PVE Battle_418886e3.png").is_file(),
                          "Valparaiso failure screenshot unavailable")

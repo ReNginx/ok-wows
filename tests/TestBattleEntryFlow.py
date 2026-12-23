@@ -221,7 +221,9 @@ class TestBattleEntryFlow(unittest.TestCase):
                         patch.object(self.task, "wait_click_feature") as click, \
                         patch.object(self.task, "_prepare_and_join_first_battle", return_value=False) as prepare, \
                         patch.object(self.task, "log_info"), patch.object(self.task, "log_error") as error:
-                    self.task.run()
+                    self.task.config["Consecutive Failure Limit"] = 1
+                    with self.assertRaises(RuntimeError):
+                        self.task.run()
                 keys.assert_not_called()
                 click.assert_not_called()
                 self.assertEqual(300 if ready_at is None else ready_at, elapsed[0])

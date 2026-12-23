@@ -13,7 +13,16 @@ The app only attaches to `WorldOfWarships64.exe`. Templates are selected by wind
 A one-time task. It brings the game to the foreground, uses ESC to return to the port main screen, then runs the loop below.
 
 1. Pick the first ship, open battle mode, and select PVE.
-2. Open the addon page and remove all buffs if that option is available, then ESC back to the main screen.
+2. Before the first battle, open Economic Bonuses using the heading and percentage row. Clear expendable bonuses, mount the configured tiers, then press ESC to return to port. Each setting defaults to “Do not mount”.
+
+   | Setting | Common (gray) | Special (green) | Rare (blue) |
+   | --- | ---: | ---: | ---: |
+   | Credits Bonus | +20% | +40% | +160% |
+   | Ship XP Bonus | +100% | +200% | +800% |
+   | Commander XP Bonus | +100% | +200% | +800% |
+   | Free XP Bonus | +300% | +600% | +2400% |
+
+   The task verifies stock on the same row and checks the increase over the permanent bonus after each selection. A failed check triggers battle preparation failure. The task never substitutes another tier or changes auto-purchase. The game handles resupply on subsequent battles.
 3. Open the equipment page and remove all flags if that option is available, then ESC back to the main screen.
 4. Click join battle. Do nothing while queued.
 5. On the waiting screen, click start when the button appears.

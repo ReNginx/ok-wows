@@ -7,12 +7,14 @@ from uuid import uuid4  # 给时间戳追加随机后缀，避免时钟重复时
 
 import cv2  # 导入 OpenCV 以旋转舰船光标模板。
 import numpy as np  # 导入数组工具以计算模板边缘的地图背景色。
-from ok import Box  # 使用截图像素坐标限制舰船图标的搜索范围。
+from ok import Box, og  # 使用截图像素坐标限制舰船图标的搜索范围。
+from ok.task.exceptions import FinishedException, TaskDisabledException
 from qfluentwidgets import FluentIcon  # 导入任务列表中使用的内置图标。
 
 from src.tasks.MyBaseTask import MyBaseTask, preserve_input_timing  # 导入任务基类与战斗原始时序保护。
 from src.tasks.feature_ocr import DEFAULT_SHIP_NAME, OCR_TEXTS, find_ocr_feature, find_text, normalized  # 共用文字识别及用户指定舰名。
 from src.tasks.battle_flow import SceneProgress  # 保存状态转换、输入冷却和次数限制。
+from src.tasks.economic_bonuses import BONUS_AMOUNTS, BONUS_OPTIONS, TIERS, UNMOUNTED, find_bonus_row, read_totals
 from src.task_failure_capture import save_failure_screenshot  # 专用按钮和统一退出钩子共用持久截图保存逻辑。
 
 
@@ -37,12 +39,14 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
 
     def __init__(self, *args, **kwargs):  # 初始化任务元数据和可配置参数。
         super().__init__(*args, **kwargs)  # 首先初始化 ok-script 的基础任务能力。
+        self.startup_failures = 0
         self.name = "Auto PVE Battle"  # 设置任务列表中显示的名称。
         self.support_schedule_task = True  # 在框架计划任务界面开放定时执行，并复用任务启动前的 UU 加速流程。
         self.description = "Automatically prepares the selected ship and completes PVE or Asymmetry battles in the selected mode."  # 说明任务支持两种可选战斗模式。
         self.icon = FluentIcon.GAME  # 使用游戏图标标识该自动战斗任务。
         self.default_config.update({  # 添加任务运行时可由用户调整的配置。
             "Battle Count": 1,  # 默认完成一场战斗后停止。
+            "Consecutive Failure Limit": 3,
             "Battle Mode": "PVE-Battle",  # 默认沿用 PVE 模式以兼容原有配置。
             "Ship Name": DEFAULT_SHIP_NAME,  # 框架用字符串默认值生成可编辑的舰船名称输入框。
             "Close Game After Completion": False,  # 默认保留游戏运行，由用户按需开启完成后关闭功能。
@@ -51,20 +55,29 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
         })  # 完成默认配置定义。
         self.config_description.update({  # 添加配置项在界面中的帮助说明。
             "Battle Count": "Number of completed battles before the task stops.",  # 说明战斗场数的含义。
+            "Consecutive Failure Limit": "Stop after this many consecutive failures. Before each retry, restart the game and UU. Completing a battle resets the count.",
             "Battle Mode": "Select PVE or Asymmetry battle mode.",  # 说明模式选择在首场准备时生效。
-            "Ship Name": "Enter the ship name shown in the game. Used for both port selection and battle recognition. Keep the ship visible in the bottom 30% of the screen.",  # 说明按当前游戏语言输入，并让目标船显示在屏幕底部 30%。
+            "Ship Name": "Enter all or part of the ship name for port selection and battle recognition. The first matching ship detected in the bottom 30% of the port screen is selected.",  # 港口按识别顺序选择第一艘匹配的船。
             "Close Game After Completion": "Close the game after the configured number of battles is completed.",  # 说明开关只在成功达到目标场数后关闭游戏。
             "Capture Battle Dataset": "Save battle and tactical-map screenshots every minute during battle.",  # 说明开关控制每分钟的战斗和地图截图采集。
             "Template Threshold": "Minimum confidence required for template matching.",  # 说明匹配阈值的含义。
         })  # 完成配置说明定义。
         self.config_type["Battle Mode"] = {"type": "drop_down", "options": list(self.BATTLE_MODES)}  # 使用框架原生下拉框展示两种模式。
         self.config_type["Ship Name"] = {"type": "line_edit"}  # 舰船名称使用可编辑的单行字符串输入框。
+        for key, amounts in BONUS_AMOUNTS.items():
+            self.default_config[key] = UNMOUNTED
+            self.config_type[key] = {"type": "drop_down", "options": list(BONUS_OPTIONS)}
+            self.config_description[key] = f"Gray +{amounts[0]}%, green +{amounts[1]}%, blue +{amounts[2]}%."
 
     def validate_config(self, key, value):  # 在用户保存配置时检查输入是否合法。
+        if key in BONUS_AMOUNTS and value not in BONUS_OPTIONS:
+            return "Invalid economic bonus tier."
         if key == "Ship Name" and (not isinstance(value, str) or not normalized(value) or "\n" in value or "\r" in value):  # 船名必须为单行有效文字，拒绝空白或只有标点。
             return "Ship Name must be a non-empty single-line name."
         if key == "Battle Mode" and value not in self.BATTLE_MODES:  # 限制选择已支持的模式。
             return "Select PVE or Asymmetry battle mode."  # 返回可翻译的配置校验提示。
+        if key == "Consecutive Failure Limit" and (type(value) is not int or value < 1):
+            return "Consecutive Failure Limit must be a positive integer."
         if key == "Battle Count" and (not isinstance(value, int) or isinstance(value, bool) or value < 1):  # 要求战斗场数是至少为一的整数。
             return "Battle Count must be an integer greater than or equal to 1."  # 返回战斗场数的校验提示。
         if key == "Template Threshold" and (not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value <= 1):  # 要求阈值位于有效置信度范围内。
@@ -111,34 +124,83 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
         return cv2.bitwise_and(image, image, mask=mask)  # 非黄色位置归零，模板背景仍由独立掩码完全排除。
 
     def run(self):  # 按工作流准备舰船并循环完成指定数量的战斗。
-        if not self.ensure_in_front():  # 启动任务后先确认游戏窗口已经获得稳定焦点。
-            self.log_error("无法将游戏窗口切换到前台，任务停止。")  # 激活失败时明确提示，不继续发送输入。
-            return  # 未获得焦点时不开始识别及准备流程。
-        target_count = int(self.config.get("Battle Count", 1))  # 读取本次任务需要完成的战斗场数。
-        completed_count = 0  # 初始化本次任务已完成的战斗计数器。
-        self.log_info(f"准备执行 {target_count} 场 {self.config.get('Battle Mode', 'PVE-Battle')} 战斗。")  # 记录本次选择的模式和目标场数。
-        self.log_info("等待游戏启动并进入主界面，超时为 5 分钟。")  # 明确启动加载的等待额度。
-        if not self._return_to_main(time_out=self.STARTUP_TIMEOUT):  # 启动加载和登录奖励流程共用五分钟额度。
-            self.log_error("无法回到游戏主界面，任务停止。")  # 记录无法开始准备流程的原因。
-            return  # 无法确认主界面时安全结束任务。
-        if not self._prepare_and_join_first_battle():  # 为第一场战斗选择模式、处理加成和旗子并加入队列。
-            self.log_error("第一场战斗准备失败，任务停止。")  # 记录准备流程失败。
-            return  # 准备失败时安全结束任务。
-        while completed_count < target_count:  # 持续运行战斗循环直到达到用户设置的场数。
-            can_continue = completed_count + 1 < target_count  # 当前这一场完成后是否还需要继续战斗。
-            outcome = self._run_until_result(can_continue)  # 处理排队、开战、地图导航和战斗直到本场结束。
-            if not outcome:  # 检查本场是否正常结束。
-                self.log_error("战斗状态机无法继续，任务停止，请查看前面的状态及超时原因。")  # 不再将所有失败误报为结算超时。
-                return  # 无法完成本场时安全结束任务。
-            if outcome is True:  # 普通结算也通过同一个结束状态机处理页面切换。
-                outcome = self._transition_battle_end(can_continue)  # 点击后确认离开结束页，期间允许弹窗和确认页切换。
-                if not outcome:  # 未确认页面切换时不能计数或执行收尾。
-                    return
-            completed_count += 1  # 本场结束后把当前战斗计入已完成数量。
-            self.log_info(f"已完成 {completed_count}/{target_count} 场战斗。")  # 更新两种模式通用的战斗进度。
-            if completed_count >= target_count:  # 检查是否已经达到用户设定的战斗场数。
-                self._finish_successfully()  # 通知任务完成，并按用户开关决定是否关闭游戏。
-                return  # 已确认港口后结束任务。
+        target_count = int(self.config.get("Battle Count", 1))
+        limit = self.config.get("Consecutive Failure Limit", 3)
+        completed_count = 0
+        failures = self.startup_failures
+        self.startup_failures = 0
+        restart_needed = False
+        self.log_info(f"准备执行 {target_count} 场 {self.config.get('Battle Mode', 'PVE-Battle')} 战斗。")
+        while True:
+            try:
+                if restart_needed:
+                    self._restart_for_retry()
+                if not self.ensure_in_front():
+                    self._raise_task_failure("无法将游戏窗口切换到前台，任务停止。")
+                if completed_count < target_count:
+                    self._start_battle_session(recovering=bool(failures))
+                while completed_count < target_count:
+                    self._complete_battle(completed_count + 1 < target_count)
+                    completed_count += 1
+                    failures = 0
+                    self.log_info(f"已完成 {completed_count}/{target_count} 场战斗。")
+                self._finish_successfully()
+                return
+            except (TaskDisabledException, FinishedException):
+                raise
+            except Exception as error:
+                failures += 1
+                self.log_warning(f"自动战斗连续失败 {failures}/{limit} 次：{error}")
+                if failures >= limit:
+                    raise
+                restart_needed = True
+                self.info.pop("Error", None)
+                self.__dict__.pop("_persistent_failure_capture_run", None)
+
+    def _restart_for_retry(self):
+        def stopped():
+            return not self.enabled or self.executor.exit_event.is_set()
+
+        def check_stop():
+            if self.executor.exit_event.is_set():
+                raise FinishedException()
+            if not self.enabled:
+                raise TaskDisabledException()
+
+        check_stop()
+        self.log_info("正在关闭战舰世界和 UU，重新加速并启动游戏。")
+        started = og.my_app.lifecycle.restart_for_retry(stopped)
+        check_stop()
+        if not started or not og.my_app.wait_for_game_window():
+            check_stop()
+            raise RuntimeError("重试时游戏窗口未就绪。")
+        check_stop()
+        self.executor.reset_scene()
+
+    def _start_battle_session(self, recovering):
+        self.log_info("等待游戏启动，超时为 5 分钟。")
+        scene = self._return_to_main(time_out=self.STARTUP_TIMEOUT, allow_active_battle=recovering)
+        if scene == "active_battle":
+            return
+        if not scene:
+            self._raise_task_failure("无法回到游戏主界面，任务停止。")
+        if not self._prepare_and_join_first_battle():
+            self._raise_task_failure("战斗准备失败，任务停止。")
+
+    def _complete_battle(self, can_continue):
+        outcome = self._run_until_result(can_continue)  # 处理排队、开战、地图导航和战斗直到本场结束。
+        if not outcome:  # 检查本场是否正常结束。
+            self._raise_task_failure("战斗状态机无法继续，任务停止，请查看前面的状态及超时原因。")  # 将具体状态和超时原因交给框架错误通知。
+        if outcome is True:  # 普通结算也通过同一个结束状态机处理页面切换。
+            outcome = self._transition_battle_end(can_continue)  # 点击后确认离开结束页，期间允许弹窗和确认页切换。
+            if not outcome:  # 未确认页面切换时不能计数或执行收尾。
+                self._raise_task_failure("战斗结束后未能确认续战或返回港口，任务停止。")  # 结算切换失败同样禁止成功退出。
+
+    def _raise_task_failure(self, fallback):  # 框架将 run 正常返回视为成功，失败必须抛异常而非仅记录日志。
+        reason = self.info.get("Error") or fallback  # 优先保留子流程记录的具体失败原因。
+        if not self.info.get("Error"):
+            self.log_error(reason)  # 没有底层错误时补充当前阶段的诊断。
+        raise RuntimeError(reason)  # 进入框架错误通知和截图分支，跳过任务完成及自动退出。
 
     def _flow_failed(self, phase, progress, reason):  # 所有状态超时都记录具体页面及输入次数并保存现场。
         self.log_error(f"{phase}失败：状态={progress.scene}，原因={reason}，输入记录={progress.actions}。")
@@ -188,9 +250,45 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
             self.sleep(min(.5, max(0, deadline - time.monotonic())))
         return self._flow_failed("选择战斗模式", progress, "60 秒内未确认港口目标模式")
 
-    def _prepare_loadout_page(self, entry, target_scene, remove, empty):  # 装备准备按进入、卸载、返回三个阶段推进。
+    def _mount_bonuses(self, plan, progress):
+        # 清空后读取这艘船的永久加成。每次选择后都复核四列，避免误装或漏装。
+        state = self.wait_until(lambda: read_totals(self), time_out=5)
+        if not state:
+            return self._flow_failed("准备 addon", progress, "无法确认四项基础加成")
+        for index, key, amount in plan:
+            totals, cards = state
+            card = cards[index]
+            self.log_info(f"准备安装 {key} +{amount}%。")
+            self.click(card, down_time=.1, after_sleep=.5)
+            progress.record_action(key, time.monotonic())
+            row = self.wait_until(lambda: find_bonus_row(self, card, amount), time_out=5)
+            if not row:
+                return self._flow_failed("准备 addon", progress, f"未确认 {key} +{amount}% 及可用库存")
+            self.click(row, down_time=.1, after_sleep=.5)
+            progress.record_action(f"{key} +{amount}%", time.monotonic())
+            expected = list(totals)
+            expected[index] += amount
+
+            def confirmed():
+                current = read_totals(self)
+                return current if current and current[0] == tuple(expected) else None
+
+            state = self.wait_until(confirmed, time_out=5)
+            if not state:
+                return self._flow_failed("准备 addon", progress, f"{key} +{amount}% 安装后未确认总加成 {expected}")
+        return True
+
+    def _prepare_loadout_page(self, entry, target_scene, remove, empty):
         phase = "enter"
         progress = SceneProgress()
+        plan = []
+        if target_scene == "addon":
+            for index, (key, amounts) in enumerate(BONUS_AMOUNTS.items()):
+                tier = self.config.get(key, UNMOUNTED)
+                if tier not in BONUS_OPTIONS:
+                    return self._flow_failed("准备 addon", progress, f"{key} 档位无效")
+                if tier != UNMOUNTED:
+                    plan.append((index, key, amounts[TIERS.index(tier)]))
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             scene = self._detect_scene()
@@ -218,7 +316,13 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
                     if self.find_one(remove, threshold=self.threshold) is not None:
                         feature = remove
                     elif self.find_one(empty, threshold=self.threshold) is not None:
-                        phase = "return"  # 确认已无装备，不把卸载点击发送成功当作完成。
+                        if plan:
+                            # 菜单会遮住全部移除按钮，安装期间单独等候每步的识别结果。
+                            started = time.monotonic()
+                            if not self._mount_bonuses(plan, progress):
+                                return False
+                            deadline += time.monotonic() - started
+                        phase = "return"  # 确认已清空旗帜或已按设置完成加成准备。
                 if phase == "return":
                     key = "esc"
             elif scene in ("battle_mode", "addon", "equipment", "container"):
@@ -293,10 +397,9 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
 
     def _finish_successfully(self):  # 达到设定场数后先回港领取集装箱，再通知完成并按配置关闭游戏。
         if not self._return_to_main():  # 正常结算和击沉离开都必须等待主界面加载完成。
-            self.log_error("战斗已完成，但未能回到主界面领取集装箱，任务停止。")  # 明确区分战斗完成和收尾失败。
-            return  # 未确认主界面时不点击领取入口或关闭游戏。
+            self._raise_task_failure("战斗已完成，但未能回到主界面领取集装箱，任务停止。")  # 保留具体回港错误并阻止完成后退出。
         if not self._collect_containers():  # 领取所有可用集装箱后才允许完成任务。
-            return  # 领取流程异常时保留现场和游戏窗口。
+            self._raise_task_failure("战斗已完成，但领取集装箱失败，任务停止。")  # 与战斗失败共用框架异常出口。
         self.log_info("已达到设定战斗场数，任务完成。", notify=True)  # 先通知用户任务已经成功完成。
         if self.config.get("Close Game After Completion", False):  # 仅在用户主动开启开关时关闭当前绑定的游戏进程。
             self.log_info("已开启完成后关闭游戏，正在关闭游戏。")  # 记录即将执行的可见结束动作。
@@ -333,7 +436,7 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
         if not self._select_battle_mode():  # 港口已是目标模式时跳过选择，否则按识别状态执行有限重试。
             return False
         if not self._prepare_loadout_page("Addon-Selector", "addon", "Remove-All-Buff", "Install-Best-Buff"):
-            return False  # 确认加成卸载完成并返回港口后再继续。
+            return False  # 确认加成符合设置并返回港口后再继续。
         if not self._prepare_loadout_page("Equipment", "equipment", "Remove-All-Flag", "Install-Recommended-Flag"):
             return False  # 确认旗子卸载完成并返回港口后再加入战斗。
         return self.wait_click_feature("Join-Battle", threshold=self.threshold, time_out=15, raise_if_not_found=False, after_sleep=2)  # 点击加入战斗并返回操作结果。
@@ -351,7 +454,7 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
         return True
 
 
-    def _return_to_main(self, max_attempts=8, time_out=60):  # 未知画面等待加载，只对已确认可返回的页面使用 ESC。
+    def _return_to_main(self, max_attempts=8, time_out=60, allow_active_battle=False):  # 未知画面等待加载，只对已确认可返回的页面使用 ESC。
         deadline = time.monotonic() + time_out  # 所有加载和按钮切换共用截止时间，页面变化不重置计时。
         attempts = 0  # 只统计实际发送 ESC 的次数，加载和登录不消耗返回次数。
         waiting_scene = None  # 避免同一加载阶段反复刷出等待日志。
@@ -360,6 +463,8 @@ class AutoPveBattleTask(MyBaseTask):  # 定义自动完成 PVE 战斗的一次�
             remaining = deadline - time.monotonic()  # 模板匹配耗时也计入超时额度。
             if remaining <= 0:  # 识别完成时已经超时则不再发送输入。
                 break  # 统一输出超时原因。
+            if allow_active_battle and scene in ("queue", "battle_start", "battle", "map", "result", "leave_confirm", "leave_battle"):
+                return "active_battle"  # 重连进入原战斗时直接恢复战斗状态机。
             if scene == "main":  # 主界面同时包含加入战斗和模式选择两个特有元素。
                 return True  # 已回到主界面时完成返回流程。
             if scene == "match_stopped":
