@@ -33,30 +33,46 @@ class AppLifecycle:
                 return True
             if self.ready and self.desktop.game_running() and self.desktop.uu_running():
                 return True
-            self.managed = True
-            self.ready = False
             try:
-                timeout = max(15, min(600, int(self.settings.get('Launch Timeout', 120))))
-                target = None if self.desktop.game_running() else self.resolve_game()
-                if not self.desktop.accelerate(self.cancelled, timeout) or self.cancelled():
-                    return False
-                if not self.desktop.game_running():
-                    self.desktop.launch(target or self.resolve_game())
-                deadline = time.monotonic() + timeout
-                while not self.cancelled():
-                    if self.desktop.game_running():
-                        self.ready = True
-                        logger.info('战舰世界和 UU 已启动，加速状态已确认。')
-                        return True
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError('战舰世界启动超时，请检查 Steam/游戏启动器是否需要登录或更新。')
-                    self.cancel.wait(0.4)
-                return False
+                return self._start(self.cancelled)
             except Exception as error:
                 logger.error(f'自动启动失败：{error}', error)
                 if not self.cancelled():
                     self.notify(str(error))
                 return False
+
+    def restart_for_retry(self, task_stopped):
+        def cancelled():
+            return self.cancelled() or task_stopped()
+
+        with self.lock:
+            if cancelled():
+                return False
+            self.ready = False
+            self.desktop.close()
+            if cancelled():
+                return False
+            return self._start(cancelled)
+
+    def _start(self, cancelled):
+        self.managed = True
+        self.ready = False
+        timeout = max(15, min(600, int(self.settings.get('Launch Timeout', 120))))
+        target = None if self.desktop.game_running() else self.resolve_game()
+        if not self.desktop.accelerate(cancelled, timeout) or cancelled():
+            return False
+        if not self.desktop.game_running():
+            self.desktop.launch(target or self.resolve_game())
+        deadline = time.monotonic() + timeout
+        while not cancelled():
+            if self.desktop.game_running():
+                self.ready = True
+                logger.info('战舰世界和 UU 已启动，加速状态已确认。')
+                return True
+            if time.monotonic() >= deadline:
+                raise TimeoutError('战舰世界启动超时，请检查 Steam/游戏启动器是否需要登录或更新。')
+            self.cancel.wait(0.4)
+        return False
 
     def shutdown(self):
         # Cancel before acquiring the lock so startup cannot launch after cleanup.

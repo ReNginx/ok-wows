@@ -494,8 +494,10 @@ class TestAutoPveBattleTask(unittest.TestCase):  # 定义不共享全局应用�
         self.assertEqual(2, initialize.call_count)  # 确认新一场战斗不会沿用上一场的航行初始化状态。
 
     def test_run_brings_game_to_foreground(self):  # 验证启动任务后会先把游戏窗口切换到前台。
+        self.task.config["Consecutive Failure Limit"] = 1
         with patch.object(self.task, "ensure_in_front") as bring_front, patch.object(self.task, "_return_to_main", return_value=False), patch.object(self.task, "log_info"), patch.object(self.task, "log_error"):  # 隔离窗口切换和后续准备流程，只验证启动动作。
-            self.task.run()  # 执行会在无法回到主界面时提前结束的任务主流程。
+            with self.assertRaisesRegex(RuntimeError, "无法回到游戏主界面"):
+                self.task.run()  # 启动失败必须通过异常结束任务。
         bring_front.assert_called_once()  # 确认任务一开始就会把游戏切到前台。
 
 
@@ -512,8 +514,10 @@ class TestAutoPveBattleTask(unittest.TestCase):  # 定义不共享全局应用�
 
     def test_run_does_not_close_game_when_task_fails(self):  # 验证即使开关已开启，任务未成功达到场数时也不会误关游戏。
         self.task.config["Close Game After Completion"] = True  # 模拟用户已经开启完成后关闭游戏。
+        self.task.config["Consecutive Failure Limit"] = 1
         with patch.object(self.task, "ensure_in_front"), patch.object(self.task, "_return_to_main", return_value=False), patch.object(self.task, "log_info"), patch.object(self.task, "log_error"):  # 模拟任务在准备前无法返回主界面。
-            self.task.run()  # 执行会提前失败的任务流程。
+            with self.assertRaisesRegex(RuntimeError, "无法回到游戏主界面"):
+                self.task.run()  # 提前失败必须阻止框架成功分支。
         self.executor.device_manager.stop_hwnd.assert_not_called()  # 未成功完成战斗时不得关闭游戏。
 
     def test_run_skips_result_clicks_when_sunk_flow_already_acted(self):  # 验证击沉后续战或离开后不会再点结算页按钮。

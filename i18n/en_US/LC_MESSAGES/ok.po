@@ -417,8 +417,8 @@ msgid "Ship Name"
 msgstr "Ship Name"
 
 #: src/tasks/AutoPveBattleTask.py
-msgid "Enter the ship name shown in the game. Used for both port selection and battle recognition. Keep the ship visible in the bottom 30% of the screen."
-msgstr "Enter the ship name shown in the game. Used for both port selection and battle recognition. Keep the ship visible in the bottom 30% of the screen."
+msgid "Enter all or part of the ship name for port selection and battle recognition. The first matching ship detected in the bottom 30% of the port screen is selected."
+msgstr "Enter all or part of the ship name for port selection and battle recognition. The first matching ship detected in the bottom 30% of the port screen is selected."
 
 #: src/tasks/AutoPveBattleTask.py
 msgid "Ship Name must be a non-empty single-line name."
@@ -447,3 +447,63 @@ msgstr "Minimum seconds to wait after menu clicks or key presses. Battle control
 #: src/interaction_config.py
 msgid "Button wait must be a finite number greater than or equal to 0."
 msgstr "Button wait must be a finite number greater than or equal to 0."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Consecutive Failure Limit"
+msgstr "Consecutive Failure Limit"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Stop after this many consecutive failures. Before each retry, restart the game and UU. Completing a battle resets the count."
+msgstr "Stop after this many consecutive failures. Before each retry, restart the game and UU. Completing a battle resets the count."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Consecutive Failure Limit must be a positive integer."
+msgstr "Consecutive Failure Limit must be a positive integer."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Credits Bonus"
+msgstr "Credits Bonus"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Ship XP Bonus"
+msgstr "Ship XP Bonus"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Commander XP Bonus"
+msgstr "Commander XP Bonus"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Free XP Bonus"
+msgstr "Free XP Bonus"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Do not mount"
+msgstr "Do not mount"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Common (gray)"
+msgstr "Common (gray)"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Special (green)"
+msgstr "Special (green)"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Rare (blue)"
+msgstr "Rare (blue)"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Invalid economic bonus tier."
+msgstr "Invalid economic bonus tier."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +20%, green +40%, blue +160%."
+msgstr "Gray +20%, green +40%, blue +160%."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +100%, green +200%, blue +800%."
+msgstr "Gray +100%, green +200%, blue +800%."
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +300%, green +600%, blue +2400%."
+msgstr "Gray +300%, green +600%, blue +2400%."

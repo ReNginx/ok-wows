@@ -108,11 +108,13 @@ class TestWindowFocus(unittest.TestCase):
 
     def test_battle_start_stops_before_recognition_when_focus_fails(self):
         task = self.task()
+        task.config["Consecutive Failure Limit"] = 1
         with patch.object(task, "ensure_in_front", return_value=False), \
                 patch.object(task, "_return_to_main") as recognize, \
                 patch.object(task, "_prepare_and_join_first_battle") as prepare, \
                 patch.object(task, "log_error") as error:
-            task.run()
+            with self.assertRaisesRegex(RuntimeError, "无法将游戏窗口切换到前台"):
+                task.run()
         recognize.assert_not_called()
         prepare.assert_not_called()
         error.assert_called_once()

@@ -6,6 +6,7 @@ import unicodedata  # 统一 OCR 可能输出的全角舰船等级字符。
 from functools import lru_cache  # 缓存只读标注，避免每次识别重复读取文件。
 from pathlib import Path  # 从项目根目录解析资源路径。
 
+import cv2
 from ok import Box  # 返回框架可直接点击及绘制的识别框。
 
 from src.resolution_assets import coco_json_for_size  # 沿用当前分辨率的资源包选择。
@@ -26,6 +27,7 @@ OCR_TEXTS = {  # 两项舰名动态读取配置，其余元素保留固定的中
     "Continue-Battle": ("继续战斗", "Battle on", "Continue battle"),
     "Equipment": ("装备", "Equipment"),
     "Join-Battle": ("加入战斗", "Battle", "To battle"),
+    "Addon-Selector": ("经济加成", "Economic bonuses"),
     "Install-Best-Buff": ("安装最佳", "Mount best"),
     "Remove-All-Buff": ("全部移除", "Remove all"),
     "Select-Battle-Mode": ("更改战斗模式", "Change battle type", "Change battle mode"),
@@ -63,7 +65,7 @@ MODAL_REGIONS = {  # 相对区域适配不同分辨率，不依赖某一个比�
     "Battle-Survey-Title": (.34, .34, .66, .44),
     "Inactivity-Penalty-Title": (.40, .34, .60, .48),
     "Battle-Survey-Close": (.43, .47, .58, .57),
-    "Inactivity-Penalty-Close": (.43, .47, .58, .57),
+    "Inactivity-Penalty-Close": (.47, .49, .53, .55),  # 聚焦按钮，避免宽裁剪使“关闭”置信度跌破阈值；仍需同帧标题确认。
 }
 
 
@@ -76,15 +78,10 @@ def ship_name(task):  # 配置缺失时兼容旧用户，空值或错误类型�
     return value.strip() if isinstance(value, str) else ""
 
 
-def matches_ship_name(text, wanted, *, allow_substring=False):  # 战斗铭牌使用船名子串匹配；港口仍完整匹配船名及可选等级。
+def matches_ship_name(text, wanted):  # 港口和战斗铭牌都要求识别文字包含用户输入的连续片段。
     actual = normalized(unicodedata.normalize("NFKC", text))
     expected = normalized(unicodedata.normalize("NFKC", wanted))
-    if not expected:
-        return False
-    if allow_substring:
-        return expected in actual  # 容忍 OCR 将等级、图标或血量与船名合并。
-    tiers = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi")
-    return actual == expected or any(actual == tier + expected for tier in tiers)  # 港口避免误选包含相同子串的其他船。
+    return bool(expected) and expected in actual
 
 
 @lru_cache(maxsize=3)
@@ -123,11 +120,17 @@ def search_box(name, frame):  # 采用实测过的邻近扩展范围，保留上
         return clipped_box(frame, width * left, height * top, width * right, height * bottom)
     if name == "Match-Stopped":
         return clipped_box(frame, width * .38, height * .36, width * .62, height * .48)  # 只查找匹配停止弹窗的完整标题，避免匹配普通确定按钮。
+    if name == "Container-Menu":
+        return clipped_box(frame, 0, height * .08, width * .10, height * .65)  # 港口活动入口数量变化会使补给箱上下移动，覆盖左侧菜单且避开底部舰船。
     if name == "Pick-First-Ship":
         return clipped_box(frame, 0, height * .7, width, height)  # 港口选船搜索底部 30% 的全部行列。
     feature = annotated_box(name, frame)
     if feature is None:
         return None
+    if name == "Addon-Selector":
+        # 标注是可点击的图标行，标题在它上方，图标的背景色和形状随档位变化。
+        return clipped_box(frame, feature.x - feature.width * .05, feature.y - feature.height * .46,
+                           feature.x + feature.width * 1.05, feature.y + feature.height * 1.04)
     if name == "Pick-Container":
         return clipped_box(frame, 0, 0, width * .5, height)  # 每日补给箱随左侧活动列表上下移动，搜索整个左半屏。
     dx, dy = max(width * .035, feature.width * .35), max(height * .025, feature.height * .5)
@@ -145,6 +148,18 @@ def read_text(task, frame, region):  # 通过框架 OCR 处理繁简转换和坐
     return task.ocr(box=region, frame=frame, threshold=.5, target_height=0)  # 直接识别原始裁剪，不指定目标高度或重采样截图。
 
 
+def read_bonus_text(task, frame, region, zoom=2):
+    if region is None or frame.shape[0] >= 1000:
+        return read_text(task, frame, region)
+    # 小窗口只放大局部文字，返回的点击坐标仍相对于原图。
+    crop = frame[region.y:region.y + region.height, region.x:region.x + region.width]
+    enlarged = cv2.resize(crop, None, fx=zoom, fy=zoom,
+                          interpolation=cv2.INTER_LINEAR if zoom == 3 else cv2.INTER_CUBIC)
+    return [Box(region.x + item.x / zoom, region.y + item.y / zoom, item.width / zoom, item.height / zoom,
+                item.confidence, item.name)
+            for item in read_text(task, enlarged, Box(0, 0, region.width * zoom, region.height * zoom))]
+
+
 def read_port_ship_text(task, frame, region):  # 分块保留小字像素，避免整条宽图触发检测器的长边压缩。
     results = []
     for top in range(region.y, region.y + region.height, 720):
@@ -152,19 +167,6 @@ def read_port_ship_text(task, frame, region):  # 分块保留小字像素，避�
             tile = clipped_box(frame, left, top, min(left + 960, region.x + region.width),
                                min(top + 960, region.y + region.height))  # 相邻块重叠 240 像素，容纳边界处的舰名。
             results.extend(read_text(task, frame, tile))
-    return results
-
-
-def unique_ship_matches(matches):  # 同一舰名跨块出现只计一次；不同位置的同名船仍视为歧义。
-    results = []
-    for item in sorted(matches, key=lambda item: item.confidence, reverse=True):
-        for other in results:
-            width = max(0, min(item.x + item.width, other.x + other.width) - max(item.x, other.x))
-            height = max(0, min(item.y + item.height, other.y + other.height) - max(item.y, other.y))
-            if width * height > .5 * min(item.width * item.height, other.width * other.height):
-                break  # 重叠过半的识别框来自同一文字，保留置信度较高者。
-        else:
-            results.append(item)
     return results
 
 
@@ -179,20 +181,23 @@ def find_text(task, name, frame, threshold, box=None):  # 将文字匹配结果�
     wanted = ship_name(task) if name in SHIP_NAME_FEATURES else ""  # 每次查询读取当前配置，修改船名立即影响两个识别入口。
     if name in SHIP_NAME_FEATURES and not normalized(wanted):
         return None  # 空船名不能退化成匹配任意文字。
-    texts = read_port_ship_text(task, frame, region) if name == "Pick-First-Ship" else read_text(task, frame, region)
+    if name == "Pick-First-Ship":
+        texts = read_port_ship_text(task, frame, region)
+    elif name in ("Install-Best-Buff", "Remove-All-Buff"):
+        texts = read_bonus_text(task, frame, region)
+    else:
+        texts = read_text(task, frame, region)
     matches = [item for item in texts
                if item.confidence >= threshold and
                (normalized(item.name) in accepted or
                 (name == "Battle-Survey-Title" and normalized(item.name).startswith("您对刚刚") and
                  "这场" in normalized(item.name) and "战" in normalized(item.name) and
                  normalized(item.name).endswith("满意度如何")) or  # 小尺寸 OCR 会漏掉“进行”“战斗”的个别字，仍要求完整问题的首尾及战斗上下文。
-                (name in SHIP_NAME_FEATURES and matches_ship_name(item.name, wanted, allow_substring=name == "Libertad-Nameplate")) or
+                (name in SHIP_NAME_FEATURES and matches_ship_name(item.name, wanted)) or
                 (name == "Control-Camera" and any(text in normalized(item.name) for text in accepted)))]  # F1 可能与完整提示合成同一行，仅该状态提示允许包含匹配。
-    if name == "Pick-First-Ship":
-        matches = unique_ship_matches(matches)
-    if len(matches) != 1:  # 同一区域存在多个同名文字时不选择可能错误的点击目标。
+    if not matches or (name != "Pick-First-Ship" and len(matches) > 1):
         return None
-    result = matches[0]
+    result = matches[0]  # 港口按 OCR 返回顺序选择第一个达标的匹配项。
     return Box(result.x, result.y, result.width, result.height, confidence=result.confidence, name=name)
 
 
@@ -201,6 +206,22 @@ def find_ocr_feature(task, name, frame, threshold=0, box=None):  # 对同文案�
         return None
     threshold = threshold if threshold else task.threshold
     context_threshold = max(.8, threshold)  # 诊断的低阈值不能绕过确认弹窗的上下文检查。
+    if name == "Addon-Selector":
+        target = annotated_box(name, frame)
+        region = (clipped_box(frame, box.x, box.y, box.x + box.width, box.y + box.height)
+                  if box is not None else search_box(name, frame))
+        texts = read_bonus_text(task, frame, region, zoom=3)
+        titles = {normalized(text) for text in OCR_TEXTS[name]}
+        header = next((item for item in texts if item.confidence >= threshold
+                       and normalized(item.name) in titles and item.center()[1] < target.y), None)
+        # 折叠的标题下没有百分比行，此时不能点击下方的装甲配置。OCR 可能合并多个百分比。
+        values = [item.confidence for item in texts if item.confidence >= threshold
+                  and target.y + target.height * .45 < item.center()[1] < target.y + target.height
+                  for _ in re.findall(r"\d+\s*[%％]", item.name)]
+        if len(values) < (2 if header else 4):
+            return None
+        target.confidence = min(values + ([header.confidence] if header else []))
+        return target
     if name in MODAL_CLOSE_TITLES:
         if find_text(task, MODAL_CLOSE_TITLES[name], frame, context_threshold) is None:
             return None  # 问卷只关闭，不选择或提交评价；处罚通知只关闭，不改变处罚。

@@ -41,6 +41,19 @@ class TestAppLifecycle(unittest.TestCase):
         self.assertTrue(self.lifecycle.ensure_started())
         self.desktop.launch.assert_called_once()
 
+    def test_retry_closes_both_apps_then_accelerates_before_game_launch(self):
+        self.settings['Auto Launch Game and UU'] = False
+        self.assertTrue(self.lifecycle.restart_for_retry(lambda: False))
+        calls = [entry[0] for entry in self.desktop.mock_calls]
+        self.assertEqual('close', calls[0])
+        self.assertLess(calls.index('accelerate'), calls.index('launch'))
+
+    def test_stop_during_retry_cleanup_prevents_relaunch(self):
+        stopped = threading.Event()
+        self.desktop.close.side_effect = stopped.set
+        self.assertFalse(self.lifecycle.restart_for_retry(stopped.is_set))
+        self.desktop.accelerate.assert_not_called()
+
     def test_exit_during_acceleration_prevents_late_launch(self):
         entered, release = threading.Event(), threading.Event()
 

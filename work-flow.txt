@@ -24,7 +24,7 @@
 
 1. 进入游戏主界面之后，选择 pick first ship.
 2. select battle mode, select PVE Battle in the 战斗模式选择。
-3. 点击 Addon-selector, 如果打开的页面中显示 Remove-All-buff 那么则点击，否则不做处理。最后按 esc 回到主界面。
+3. 通过经济加成标题和百分比行识别 Addon-Selector。若有已安装加成，点击 Remove-All-Buff。确认清空后，按银币、战舰经验、指挥官经验、全局经验的独立设置选择不安装或灰、绿、蓝三档。逐项确认可用库存和安装后的加成增量，最后按 ESC 回到主界面。
 4. 点击 Equipment，如果显示 Remove-All-Flag 那么点击，否则不做处理，然后按 esc 回到主界面。
 5. 点击 Join-Battle 加入游戏。
 6. 在战斗排队界面什么都不要做。

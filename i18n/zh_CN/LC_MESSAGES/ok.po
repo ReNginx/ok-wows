@@ -409,8 +409,8 @@ msgid "Ship Name"
 msgstr "舰船名称"
 
 #: src/tasks/AutoPveBattleTask.py
-msgid "Enter the ship name shown in the game. Used for both port selection and battle recognition. Keep the ship visible in the bottom 30% of the screen."
-msgstr "填写游戏中显示的舰船名称，用于港口选船和战斗内铭牌识别。请让目标船显示在屏幕底部 30% 的区域内。"
+msgid "Enter all or part of the ship name for port selection and battle recognition. The first matching ship detected in the bottom 30% of the port screen is selected."
+msgstr "输入完整舰名或其中的连续片段，用于港口选船和战斗内铭牌识别。港口会在屏幕底部 30% 的区域内选择第一艘识别到的匹配舰船。"
 
 #: src/tasks/AutoPveBattleTask.py
 msgid "Ship Name must be a non-empty single-line name."
@@ -439,3 +439,63 @@ msgstr "菜单点击或按键后至少等待的秒数，战斗内操作保持原
 #: src/interaction_config.py
 msgid "Button wait must be a finite number greater than or equal to 0."
 msgstr "按钮等待时间必须是大于或等于 0 的有限数字。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Consecutive Failure Limit"
+msgstr "连续失败上限"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Stop after this many consecutive failures. Before each retry, restart the game and UU. Completing a battle resets the count."
+msgstr "连续失败达到上限时停止任务。每次重试前重启战舰世界和 UU，完成一场战斗后清零。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Consecutive Failure Limit must be a positive integer."
+msgstr "连续失败上限必须是正整数。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Credits Bonus"
+msgstr "银币加成"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Ship XP Bonus"
+msgstr "战舰经验加成"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Commander XP Bonus"
+msgstr "指挥官经验加成"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Free XP Bonus"
+msgstr "全局经验加成"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Do not mount"
+msgstr "不安装"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Common (gray)"
+msgstr "普通（灰色）"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Special (green)"
+msgstr "罕见（绿色）"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Rare (blue)"
+msgstr "稀有（蓝色）"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Invalid economic bonus tier."
+msgstr "请选择不安装、灰色、绿色或蓝色加成。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +20%, green +40%, blue +160%."
+msgstr "灰色 +20%，绿色 +40%，蓝色 +160%。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +100%, green +200%, blue +800%."
+msgstr "灰色 +100%，绿色 +200%，蓝色 +800%。"
+
+#: src/tasks/AutoPveBattleTask.py
+msgid "Gray +300%, green +600%, blue +2400%."
+msgstr "灰色 +300%，绿色 +600%，蓝色 +2400%。"
